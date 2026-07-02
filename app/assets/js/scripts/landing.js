@@ -2,22 +2,23 @@
  * Script for landing.ejs
  */
 // Requirements
+const fs                      = require('fs-extra')
 const { URL }                 = require('url')
 const {
     MojangRestAPI,
     getServerStatus
-}                             = require('helios-core/mojang')
+}                             = require('@gotiger/helios-core/mojang')
 const {
     RestResponseStatus,
     isDisplayableError,
     validateLocalFile
-}                             = require('helios-core/common')
+}                             = require('@gotiger/helios-core/common')
 const {
     FullRepair,
     DistributionIndexProcessor,
     MojangIndexProcessor,
     downloadFile
-}                             = require('helios-core/dl')
+}                             = require('@gotiger/helios-core/dl')
 const {
     validateSelectedJvm,
     ensureJavaDirIsRoot,
@@ -25,7 +26,7 @@ const {
     discoverBestJvmInstallation,
     latestOpenJDK,
     extractJdk
-}                             = require('helios-core/java')
+}                             = require('@gotiger/helios-core/java')
 
 // Internal Requirements
 const DiscordWrapper          = require('./assets/js/discordwrapper')
@@ -97,6 +98,44 @@ function setDownloadPercentage(percent){
 function setLaunchEnabled(val){
     document.getElementById('launch_button').disabled = !val
 }
+
+// 스크린샷 버튼
+document.getElementById('screenshotsMediaButton').onclick = async e => {
+    const screenshotDir = path.join(
+        ConfigManager.getInstanceDirectory(),
+        ConfigManager.getSelectedServer(),
+        'screenshots'
+    );
+    await fs.ensureDir(screenshotDir);
+    shell.openPath(screenshotDir);
+};
+
+// 게임 해상도 변경
+document.addEventListener('DOMContentLoaded', () => {
+    const resolutionDropdown = document.getElementById('resolutionDropdown');
+    const currentResolution = ConfigManager.getGameWidth() + 'x' + ConfigManager.getGameHeight();
+    let optionExists = false;
+    for (let i = 0; i < resolutionDropdown.options.length; i++) {
+        if (resolutionDropdown.options[i].value === currentResolution) {
+            optionExists = true;
+            resolutionDropdown.options[i].selected = true;
+            break;
+        }
+    }
+    if (!optionExists) {
+        const newOption = document.createElement('option');
+        newOption.value = currentResolution;
+        newOption.text = currentResolution;
+        newOption.selected = true;
+        resolutionDropdown.appendChild(newOption);
+    }
+    resolutionDropdown.addEventListener('change', function() {
+        const [width, height] = this.value.split('x');
+        ConfigManager.setGameWidth(width);
+        ConfigManager.setGameHeight(height);
+        ConfigManager.save();
+    });
+});
 
 // Bind launch button
 document.getElementById('launch_button').addEventListener('click', async e => {
@@ -964,10 +1003,16 @@ async function loadNews(){
         return null
     }
 
+    const newsFeed = distroData.rawDistribution.rss
+    let newsHost
+    try {
+        newsHost = new URL(newsFeed).origin + '/'
+    } catch(err) {
+        loggerLanding.warn(`Invalid RSS feed URL '${newsFeed}', skipping news load.`, err)
+        return null
+    }
+
     const promise = new Promise((resolve, reject) => {
-        
-        const newsFeed = distroData.rawDistribution.rss
-        const newsHost = new URL(newsFeed).origin + '/'
         $.ajax({
             url: newsFeed,
             success: (data) => {

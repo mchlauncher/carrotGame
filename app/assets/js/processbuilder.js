@@ -2,9 +2,9 @@ const AdmZip                = require('adm-zip')
 const child_process         = require('child_process')
 const crypto                = require('crypto')
 const fs                    = require('fs-extra')
-const { LoggerUtil }        = require('helios-core')
-const { getMojangOS, isLibraryCompatible, mcVersionAtLeast }  = require('helios-core/common')
-const { Type }              = require('helios-distribution-types')
+const { LoggerUtil }        = require('@gotiger/helios-core')
+const { getMojangOS, isLibraryCompatible, mcVersionAtLeast }  = require('@gotiger/helios-core/common')
+const { Type }              = require('@gotiger/helios-distribution-types')
 const os                    = require('os')
 const path                  = require('path')
 
@@ -38,6 +38,7 @@ class ProcessBuilder {
 
         this.usingLiteLoader = false
         this.usingFabricLoader = false
+        this.usingNeoForgeLoader = false
         this.llPath = null
     }
     
@@ -51,7 +52,9 @@ class ProcessBuilder {
         this.setupLiteLoader()
         logger.info('Using liteloader:', this.usingLiteLoader)
         this.usingFabricLoader = this.server.modules.some(mdl => mdl.rawModule.type === Type.Fabric)
+        this.usingNeoForgeLoader = this.server.modules.some(mdl => mdl.rawModule.type === Type.NeoForge)
         logger.info('Using fabric loader:', this.usingFabricLoader)
+        logger.info('Using neoforge loader:', this.usingNeoForgeLoader)
         const modObj = this.resolveModConfiguration(ConfigManager.getModConfiguration(this.server.rawServer.id).mods, this.server.modules)
         
         // Mod list below 1.13
@@ -118,6 +121,32 @@ class ProcessBuilder {
      */
     static getClasspathSeparator() {
         return process.platform === 'win32' ? ';' : ':'
+    }
+
+    /**
+     * Evaluate a version manifest 'rules' array (as used in mod/vanilla
+     * argument entries) against the current OS to decide if the entry applies.
+     *
+     * @param {Array.<Object>} rules The rules array to evaluate.
+     * @returns {boolean} True if all rules are satisfied.
+     */
+    static _checkRules(rules){
+        let checksum = 0
+        for(const rule of rules){
+            if(rule.os != null){
+                if(rule.os.name === getMojangOS()
+                    && (rule.os.version == null || new RegExp(rule.os.version).test(os.release))){
+                    if(rule.action === 'allow'){
+                        checksum++
+                    }
+                } else {
+                    if(rule.action === 'disallow'){
+                        checksum++
+                    }
+                }
+            }
+        }
+        return checksum === rules.length
     }
 
     /**
@@ -372,7 +401,7 @@ class ProcessBuilder {
 
         // Java Arguments
         if(process.platform === 'darwin'){
-            args.push('-Xdock:name=HeliosLauncher')
+            args.push('-Xdock:name=carrotGame')
             args.push('-Xdock:icon=' + path.join(__dirname, '..', 'images', 'minecraft.icns'))
         }
         args.push('-Xmx' + ConfigManager.getMaxRAM(this.server.rawServer.id))
@@ -410,12 +439,26 @@ class ProcessBuilder {
         // args.push('-Dbsl.debug=true')
 
         if(this.modManifest.arguments.jvm != null) {
-            for(const argStr of this.modManifest.arguments.jvm) {
-                args.push(argStr
-                    .replaceAll('${library_directory}', this.libPath)
-                    .replaceAll('${classpath_separator}', ProcessBuilder.getClasspathSeparator())
-                    .replaceAll('${version_name}', this.modManifest.id)
-                )
+            for(const arg of this.modManifest.arguments.jvm) {
+                let values
+                if(typeof arg === 'string'){
+                    values = [arg]
+                } else if(arg != null && arg.rules != null){
+                    if(!ProcessBuilder._checkRules(arg.rules)){
+                        continue
+                    }
+                    values = typeof arg.value === 'string' ? [arg.value] : arg.value
+                } else {
+                    continue
+                }
+
+                for(const val of values) {
+                    args.push(val
+                        .replaceAll('${library_directory}', this.libPath)
+                        .replaceAll('${classpath_separator}', ProcessBuilder.getClasspathSeparator())
+                        .replaceAll('${version_name}', this.modManifest.id)
+                    )
+                }
             }
         }
 
@@ -423,7 +466,7 @@ class ProcessBuilder {
 
         // Java Arguments
         if(process.platform === 'darwin'){
-            args.push('-Xdock:name=HeliosLauncher')
+            args.push('-Xdock:name=carrotGame')
             args.push('-Xdock:icon=' + path.join(__dirname, '..', 'images', 'minecraft.icns'))
         }
         args.push('-Xmx' + ConfigManager.getMaxRAM(this.server.rawServer.id))
@@ -525,7 +568,7 @@ class ProcessBuilder {
                             val = args[i].replace(argDiscovery, tempNativePath)
                             break
                         case 'launcher_name':
-                            val = args[i].replace(argDiscovery, 'Helios-Launcher')
+                            val = args[i].replace(argDiscovery, 'carrotGame-Launcher')
                             break
                         case 'launcher_version':
                             val = args[i].replace(argDiscovery, this.launcherVersion)
@@ -836,11 +879,13 @@ class ProcessBuilder {
         const mdls = this.server.modules
         let libs = {}
 
-        // Locate Forge/Fabric/Libraries
+        // Locate Forge/Fabric/NeoForge/Libraries
         for(let mdl of mdls){
             const type = mdl.rawModule.type
-            if(type === Type.ForgeHosted || type === Type.Fabric || type === Type.Library){
-                libs[mdl.getVersionlessMavenIdentifier()] = mdl.getPath()
+            if(type === Type.ForgeHosted || type === Type.Fabric || type === Type.NeoForge || type === Type.Library){
+                if(mdl.rawModule.classpath ?? true) {
+                    libs[mdl.getVersionlessMavenIdentifier()] = mdl.getPath()
+                }
                 if(mdl.subModules.length > 0){
                     const res = this._resolveModuleLibraries(mdl)
                     libs = {...libs, ...res}
