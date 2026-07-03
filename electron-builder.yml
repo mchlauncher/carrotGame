@@ -1,5 +1,5 @@
 appId: 'carrotGame'
-productName: 'carrotGame'
+productName: '당근게임'
 artifactName: '${productName}-setup-${version}.${ext}'
 
 copyright: 'Copyright © 2025-2026 gotiger (original author: © 2018-2026 Daniel Scalzi)'
